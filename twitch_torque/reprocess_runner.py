@@ -285,6 +285,8 @@ def run_one(json_path: str, derivatives_root: str = "",
         rec["notes"].append(f"export failed: {exc}")
         return rec
 
+    rec["notes"].extend(out.get("warnings") or [])
+
     if record_history:
         # Append only: every other key, including ones this version does not
         # know (a study's own scripts add some), is written back unchanged.

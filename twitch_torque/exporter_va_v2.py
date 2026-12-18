@@ -637,11 +637,21 @@ def log_export(derivatives_root: str, csv_file: str, n_trials=None,
 
     old_rows, old_cols = [], None
     if os.path.isfile(path):
+        # Read by position, not with DictReader: versions before 1.2.0
+        # appended rows without checking the header, so a log can hold rows
+        # longer than its header (a setting added between versions).
+        # DictReader files those extra values under the key None, which no
+        # writer accepts, and the export failed at its last step.
         with open(path, newline="", encoding="utf-8-sig") as fh:
-            rd = _csv.DictReader(fh)
-            old_cols = rd.fieldnames or []
-            if old_cols != cols:
-                old_rows = list(rd)
+            table = [r for r in _csv.reader(fh) if r]
+        old_cols = table[0] if table else []
+        body = table[1:]
+        width = max([len(old_cols)] + [len(r) for r in body])
+        # A value beyond the header is kept under a name that says so.
+        old_cols = old_cols + [f"unlabelled_{k + 1}"
+                               for k in range(width - len(old_cols))]
+        if old_cols != cols:
+            old_rows = [dict(zip(old_cols, r)) for r in body]
     if old_cols is not None and old_cols != cols:
         # Widen: every old column kept, new ones blank for old rows.
         cols = cols + [c for c in old_cols if c not in cols]
@@ -752,8 +762,18 @@ def write_outputs(inspector, derivatives_root: str,
                             [csv_file] + summary_files + figure_files, context)
     record["outputs"]["figures"] = len(figure_files) if save_pngs else "not written"
     prov_file = P.write_sidecar(csv_file, record)
-    log_export(derivatives_root, csv_file, n_trials=len(df), record=record)
+    # Everything for this recording is written by now. A study-wide log that
+    # cannot be updated is reported, not allowed to turn a complete export
+    # into "Save error" (which also left the file unmarked in the queue).
+    warnings = []
+    try:
+        log_export(derivatives_root, csv_file, n_trials=len(df), record=record)
+    except Exception as exc:
+        warnings.append(f"The study's export log ({PROVENANCE_LOG}) could not be "
+                        f"updated: {exc}. This recording's outputs are complete; "
+                        "its provenance record has the same details.")
 
     return dict(csv_file=csv_file, defs_file=defs_file,
                 figures_dir=figures_dir, summary_files=summary_files,
-                provenance_file=prov_file, record=record)
+                provenance_file=prov_file, record=record,
+                warnings=warnings)

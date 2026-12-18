@@ -12,4 +12,4 @@ pulling in numpy, pandas or matplotlib, which is the whole reason the
 splash exists.
 """
 
-TOOL_VERSION = "1.2.0"
+TOOL_VERSION = "1.2.1"

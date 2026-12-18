@@ -2669,6 +2669,8 @@ class TwitchTorqueApp(_get_stage2_mixin(), ReferencesMixin):
             self._log(f"   Definitions: {result['defs_file']}")
             if result['figures_dir']:
                 self._log(f"   Figures: {result['figures_dir']}")
+            for w in result.get('warnings', []):
+                self._log(f"⚠️  {w}")
             unc = result['record']['marks'].get('marks_auto_unconfirmed')
             if isinstance(unc, int) and unc:
                 self._log(f"⚠️  {unc} auto-placed mark(s) were exported without being "
@@ -2687,7 +2689,8 @@ class TwitchTorqueApp(_get_stage2_mixin(), ReferencesMixin):
                 "Outputs saved",
                 f"CSV:  {result['csv_file']}\n"
                 f"Defs: {result['defs_file']}"
-                + (f"\nFigs: {result['figures_dir']}" if result['figures_dir'] else ""))
+                + (f"\nFigs: {result['figures_dir']}" if result['figures_dir'] else "")
+                + "".join(f"\n\n⚠ {w}" for w in result.get('warnings', [])))
 
         except Exception as e:
             self._log(f"❌ Save error: {e}")
