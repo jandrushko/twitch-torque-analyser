@@ -4,13 +4,12 @@ input file, and a mid-study settings change is still recoverable.
 
 Run:  python test_defs_provenance.py
 """
-import csv, json, os, tempfile, shutil
+import csv, os, tempfile, shutil
 import numpy as np
 
 from twitch_torque import exporter_va_v2 as E
 from twitch_torque import settings as S
 from twitch_torque import reprocess_runner as rr
-from twitch_torque.metrics import calc_metrics
 
 fails = []
 

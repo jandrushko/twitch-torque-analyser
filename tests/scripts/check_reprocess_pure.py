@@ -3,6 +3,7 @@ Tests for the pure reprocess modules. No Tk, no disk, no recordings.
 
 Run:  python test_reprocess_pure.py
 """
+import os
 from twitch_torque import reprocess as rp
 from twitch_torque import reprocess_currency as rc
 from twitch_torque.metrics import CSV_COLUMN_ORDER
@@ -37,26 +38,34 @@ check('unit suffix stripped',
 
 
 # ── resolve ──────────────────────────────────────────────────────────────────
-PRESENT = {r'D:\study\sub-001.smr', r'C:\old\sub-001.smr'}
+# Paths built for whichever OS runs the check.
+_J = os.path.join
+STUDY, OLD = _J(os.sep, 'study'), _J(os.sep, 'old')
+PRESENT = {_J(STUDY, 'sub-001.smr'), _J(OLD, 'sub-001.smr')}
 _ex = lambda p: p in PRESENT                                    # noqa: E731
 
 sess_ok = {
     'source_file': '../../sub-001.smr',
-    'source_file_abs_hint': r'C:\old\sub-001.smr',
+    'source_file_abs_hint': _J(OLD, 'sub-001.smr'),
     'torque_channel': 'RawTorque',
     'inspector_session': {'onsets': {'0': 1.0}},
 }
 
-s, path, _ = rp.resolve_source(sess_ok, r'D:\study\derivatives\sub-001', _ex)
-check('source resolves relative', (s, path), (rp.OK, r'D:\study\sub-001.smr'))
+s, path, _ = rp.resolve_source(sess_ok, _J(STUDY, 'derivatives', 'sub-001'), _ex)
+check('source resolves relative', (s, path), (rp.OK, _J(STUDY, 'sub-001.smr')))
 
-s, path, _ = rp.resolve_source(sess_ok, r'D:\elsewhere\deriv', _ex)
+# Written on Windows, read anywhere.
+s, path, _ = rp.resolve_source(dict(sess_ok, source_file='..\\..\\sub-001.smr'),
+                               _J(STUDY, 'derivatives', 'sub-001'), _ex)
+check('backslash relative path resolves', (s, path), (rp.OK, _J(STUDY, 'sub-001.smr')))
+
+s, path, _ = rp.resolve_source(sess_ok, _J(os.sep, 'elsewhere', 'deriv'), _ex)
 check('source falls back to hint', (s, path),
-      (rp.REPAIRED, r'C:\old\sub-001.smr'))
+      (rp.REPAIRED, _J(OLD, 'sub-001.smr')))
 
 s, path, _ = rp.resolve_source(
-    {'source_file': 'nope.smr', 'source_file_abs_hint': r'C:\gone.smr'},
-    r'D:\x', _ex)
+    {'source_file': 'nope.smr', 'source_file_abs_hint': _J(os.sep, 'gone.smr')},
+    _J(os.sep, 'x'), _ex)
 check('source missing is skip', (s, path), (rp.SKIP, None))
 
 check('channel present',

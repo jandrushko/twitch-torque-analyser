@@ -9,7 +9,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        os: [ubuntu-latest, windows-latest, macos-latest]
         python: ["3.10", "3.12"]
     runs-on: ${{ matrix.os }}
     steps:
@@ -26,13 +26,13 @@ jobs:
         # tests also check that it matches the Python reader exactly.
         run: pip install ./spike2_parser
       - name: Lint
-        run: python -m pyflakes twitch_torque
+        run: python -m pyflakes twitch_torque tests
       - name: Install Tk (Linux)
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y python3-tk xvfb
       - name: Test (Linux)
         if: runner.os == 'Linux'
         run: xvfb-run -a python -m pytest tests -q
-      - name: Test (Windows)
-        if: runner.os == 'Windows'
+      - name: Test (Windows, macOS)
+        if: runner.os != 'Linux'
         run: python -m pytest tests -q

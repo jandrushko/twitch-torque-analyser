@@ -3,13 +3,11 @@ import csv
 import json
 import os
 
-import numpy as np
 import pandas as pd
-import pytest
 
 from twitch_torque import provenance as P
 from twitch_torque.version import TOOL_VERSION
-from tests.test_overview import insp, _show   # noqa: F401  (fixture)
+from tests.test_overview import _show
 
 
 def test_marks_changed_counts_every_kind_of_edit():

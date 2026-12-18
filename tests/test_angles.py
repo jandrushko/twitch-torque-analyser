@@ -88,7 +88,6 @@ def test_new_file_is_grouped_and_asks_for_names(insp):
 
 
 def test_dialog_labels_whole_groups_and_exports_position(insp, monkeypatch):
-    from twitch_torque.inspector import TwitchInspectorWindow as W
     from twitch_torque.inspector_angles import AnglesMixin
     from twitch_torque.exporter_va_v2 import build_results_dataframe
     w, _ = insp

@@ -61,7 +61,10 @@ def resolve_source(session, json_dir, exists=os.path.isfile):
 
     *exists* is injected so the rules can be tested without a filesystem.
     """
-    rel = (session or {}).get("source_file") or ""
+    # Stored with "/" since 1.1.0, but accept "\\" too: a session written
+    # on Windows must still resolve on macOS or Linux (a study shared
+    # through cloud storage). Forward slashes work on Windows as well.
+    rel = ((session or {}).get("source_file") or "").replace("\\", "/")
     hint = (session or {}).get("source_file_abs_hint") or ""
 
     if rel:

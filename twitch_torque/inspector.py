@@ -289,6 +289,10 @@ class TwitchInspectorWindow(InspectorInteractionMixin, AnglesMixin, OverlayMixin
         self.invalid_btn = tk.Button(bar2, text='Mark Invalid',
                                      command=self._toggle_invalid, width=14)
         self.invalid_btn.pack(side='left')
+        # The platform's own button colours, to restore after "Clear Invalid"
+        # ('SystemButtonFace' exists only on Windows; Linux and macOS Tk
+        # reject it).
+        self._btn_colours = (self.invalid_btn.cget('bg'), self.invalid_btn.cget('fg'))
 
         tk.Button(bar2, text='🗑 Clear marks',
                   command=self._clear_current_marks,
@@ -547,8 +551,8 @@ class TwitchInspectorWindow(InspectorInteractionMixin, AnglesMixin, OverlayMixin
             self.invalid_btn.config(text='Clear Invalid',
                                     bg='#f44336', fg='white')
         else:
-            self.invalid_btn.config(text='Mark Invalid',
-                                    bg='SystemButtonFace', fg='black')
+            bg, fg = self._btn_colours
+            self.invalid_btn.config(text='Mark Invalid', bg=bg, fg=fg)
 
     def _channel_rate(self, name) -> float:
         """Sampling rate of channel *name* (the torque rate if unrecorded)."""

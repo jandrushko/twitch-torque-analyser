@@ -6,7 +6,6 @@ Run:  python test_queue_filter.py
 import tkinter as tk
 from twitch_torque.app import TwitchTorqueApp, QUEUE_FILTER_ALL
 from twitch_torque.dataset_session import FileEntry
-from twitch_torque.filters import DEFAULT_FILTER_SETTINGS, build_filter_fn
 
 fails = []
 

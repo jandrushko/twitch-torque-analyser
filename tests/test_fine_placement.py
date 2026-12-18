@@ -2,7 +2,7 @@
 import pytest
 from matplotlib.backend_bases import MouseEvent
 
-from tests.test_overview import insp, _show   # noqa: F401  (fixture)
+from tests.test_overview import _show
 from tests.test_levels import FS
 
 

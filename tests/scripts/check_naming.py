@@ -21,7 +21,7 @@ def check(name, got, want):
         fails.append(f'{name}: got {got!r}, want {want!r}')
 
 
-REC = r'D:\raw\sub-002\ses-3\sub-002_ses-3_limb-right_250509.smr'
+REC = os.path.join(os.sep, 'raw', 'sub-002', 'ses-3', 'sub-002_ses-3_limb-right_250509.smr')
 
 # ── Names lead with the recording, tool tag before the role ──────────────
 check('trials name', NM.trials_csv(REC),

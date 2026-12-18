@@ -1,22 +1,6 @@
 """The inspector's overview strip says whether a stimulus is on a contraction."""
-import numpy as np
 import pytest
 
-from tests.test_levels import _recording, FS
-
-
-@pytest.fixture
-def insp(tk_root):
-    from twitch_torque.inspector import TwitchInspectorWindow
-    sig = _recording(250.0, 70.0)
-    w = TwitchInspectorWindow(
-        parent=tk_root, sig=sig.copy(), fs=FS, times=[5.0, 12.0, 16.0],
-        codes=['A', 'F', 'A'], input_file='x.smr', channel_data={'RawTorque': sig.copy()},
-        torque_channel='RawTorque', on_finish=lambda i: None, session_data=None,
-        sig_raw=sig.copy(), filter_settings={})
-    w.auto_place_enabled = False
-    yield w
-    w.window.destroy()
 
 
 def _show(w, i):
