@@ -681,7 +681,7 @@ def write_file_summaries(csv_path: str) -> list:
     trials CSV every time (moved here from the app window, so an update
     refreshes them too rather than leaving the previous version's).
     """
-    from .stage2 import _metric_cols_from_df
+    from .group import _metric_cols_from_df
 
     df = pd.read_csv(csv_path)
     if df.empty:

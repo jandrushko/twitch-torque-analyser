@@ -10,6 +10,7 @@ import numpy as np
 from twitch_torque.overlays import OverlayMixin
 from twitch_torque.inspector_interaction import (
     InspectorInteractionMixin, DRAG_TOL_PX)
+from twitch_torque.inspector_model import MarkLogicMixin
 
 FS = 1000.0
 N = int(FS * 40)
@@ -43,7 +44,7 @@ class FakeEvent:
         self.x, self.xdata, self.inaxes, self.button = x, xdata, inaxes, button
 
 
-class Stub(InspectorInteractionMixin, OverlayMixin):
+class Stub(InspectorInteractionMixin, MarkLogicMixin, OverlayMixin):
     def __init__(self, sig, times):
         self.sig, self.fs, self.times = sig, FS, times
         self.idx = 0
@@ -58,6 +59,7 @@ class Stub(InspectorInteractionMixin, OverlayMixin):
         self._autoplaced = set()
         self.provisional = set()
         self.auto_place_enabled = True
+        self._active_mark = None
         self.drawn = 0
 
     def _draw(self, preserve=False):

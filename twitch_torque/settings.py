@@ -144,7 +144,7 @@ SETTINGS = [
             'recorded in the session either way.'),
 
     Setting('auto_place_markers', 'Auto-place provisional markers',
-            'inspector_interaction', 'AUTO_PLACE_DEFAULT', 'bool', True,
+            'inspector_model', 'AUTO_PLACE_DEFAULT', 'bool', True,
             'Workflow',
             'Places dotted provisional marks on arrival at each trial. They '
             'become solid only when you drag or click them.'),

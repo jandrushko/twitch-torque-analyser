@@ -83,7 +83,7 @@ The inspector tests need a display (on Linux CI they run under `xvfb-run`).
 
 ## Versions
 
-See `CHANGES_v1.2.1.md`, `CHANGES_v1.2.0.md` and `CHANGES_v1.1.0.md`.
+See `CHANGES_v1.3.0.md`, `CHANGES_v1.2.1.md`, `CHANGES_v1.2.0.md` and `CHANGES_v1.1.0.md`.
 
 ## Licence
 

@@ -16,61 +16,17 @@ Mixed into TwitchTorqueApp via Stage2Mixin.
 
 from __future__ import annotations
 import os
-import json
-import pathlib
 import tkinter as tk
 from tkinter import ttk, filedialog, messagebox, simpledialog
 
-import numpy as np
-import pandas as pd
 
-from . import naming as _naming
+# The rules (which columns are summarised, trial type) are group.py's; named
+# here too because older code and tests import them from stage2.
+from . import group as G
 
-
-# Columns that are NEVER summarised (identifiers, flags, timestamps, text)
-_NON_METRIC_COLS = {
-    'Index', 'StimCode', 'StimTime', 'StimTime (s)',
-    'JointAngle', 'Trial_Invalid', 'Overall_Quality',
-    'Plateau_Warning', 'MVC_Submaximal_Flag',
-    'Participant', 'Session', 'Limb',
-    # time-stamp columns — meaningful but not averaged
-    'MVC_Onset', 'MVC_Onset (s)', 'MVC_Offset', 'MVC_Offset (s)',
-    'Onset', 'Onset (s)', 'Offset', 'Offset (s)',
-    'PeakTime', 'PeakTime (s)',
-    'FWHM_start', 'FWHM_start (s)', 'FWHM_end', 'FWHM_end (s)',
-    # VA audit columns: which trial was the control, and how far away it
-    # was. Diagnostics, not results, so never averaged.
-    'VA_Control_Index', 'VA_Control_Gap', 'VA_Control_Gap (s)',
-    'TrialType',
-    # Where the joint was (position channel units): sorts trials, not a result.
-    'JointPosition', 'JointPosition (position channel units)',
-}
-
-
-def trial_type(df: 'pd.DataFrame') -> 'pd.Series':
-    """'superimposed' for trials with an MVC onset marked, else 'resting'.
-
-    The same stimulus code is often used for both (in the development dataset code F
-    covers 145 resting and 101 superimposed twitches), so summarising by
-    code alone would average SIT with resting twitches.
-    """
-    import pandas as _pd
-    col = next((c for c in ('MVC_Onset (s)', 'MVC_Onset') if c in df.columns),
-               None)
-    if col is None:
-        return _pd.Series('resting', index=df.index)
-    has_mvc = _pd.to_numeric(df[col], errors='coerce').notna()
-    return has_mvc.map({True: 'superimposed', False: 'resting'})
-
-
-def _metric_cols_from_df(df: 'pd.DataFrame') -> list:
-    """
-    Return all numeric columns in *df* that are not identifiers/flags.
-    Works regardless of whether column names have unit suffixes or not.
-    """
-    numeric = df.select_dtypes(include='number').columns.tolist()
-    return [c for c in numeric if c not in _NON_METRIC_COLS]
-
+_NON_METRIC_COLS = G._NON_METRIC_COLS
+trial_type = G.trial_type
+_metric_cols_from_df = G._metric_cols_from_df
 
 
 class Stage2Mixin:
@@ -193,61 +149,9 @@ class Stage2Mixin:
                 parent=self.root)
             return
 
-        # Resolve to the actual derivatives/ subfolder if needed
-        deriv_dir = root_dir
-        candidate = os.path.join(root_dir, "derivatives")
-        if os.path.isdir(candidate):
-            deriv_dir = candidate
+        deriv_dir = G.derivatives_dir(root_dir)
 
-        found = []
-        for dirpath, _, filenames in os.walk(deriv_dir):
-            for fn in sorted(filenames):
-                # naming.is_trials_csv, not a literal prefix. Outputs now
-                # lead with the recording name and sit in a 'beh' folder,
-                # so a startswith("twitch_torque_") test would have found
-                # nothing and reported an empty study.
-                if _naming.is_trials_csv(fn):
-                    csv_path = os.path.join(dirpath, fn)
-                    # Parse BIDS fields from folder path
-                    parts = pathlib.Path(dirpath).parts
-                    _sub  = next((p for p in parts if p.startswith("sub-")), "")
-                    _ses  = next((p for p in parts if p.startswith("ses-")), "")
-                    # Also try parsing from filename itself as fallback
-                    fn_parts = fn.split("_")
-                    if not _sub:
-                        _sub = next((p for p in fn_parts if p.startswith("sub-")), "")
-                    if not _ses:
-                        _ses = next((p for p in fn_parts if p.startswith("ses-")), "")
-
-                    # Parse limb from folder or filename
-                    _limb = next((p.split("-", 1)[1] for p in fn_parts
-                                  if p.startswith("limb-")), "")
-
-                    # Read stim codes and joint angles from the CSV header
-                    stim_codes   = []
-                    joint_angles = []
-                    n_trials     = 0
-                    try:
-                        df_peek = pd.read_csv(csv_path, nrows=500)
-                        if "StimCode" in df_peek.columns:
-                            stim_codes = sorted(df_peek["StimCode"].dropna().unique().tolist())
-                        if "JointAngle" in df_peek.columns:
-                            joint_angles = sorted(df_peek["JointAngle"].dropna().unique().tolist())
-                        n_trials = len(df_peek)
-                    except Exception:
-                        pass
-
-                    found.append({
-                        "include":      True,
-                        "participant":  _sub,
-                        "session":      _ses,
-                        "limb":         _limb,
-                        "stim_codes":   ", ".join(str(s) for s in stim_codes),
-                        "joint_angles": ", ".join(str(a) for a in joint_angles),
-                        "n_trials":     n_trials,
-                        "_csv_path":    csv_path,
-                        "_filename":    fn,
-                    })
+        found = G.scan_study(deriv_dir)
 
         if not found:
             messagebox.showinfo("Nothing found",
@@ -256,26 +160,7 @@ class Stage2Mixin:
                 parent=self.root)
             return
 
-        # Merge: preserve existing group assignments for known sessions
-        existing = {(r["participant"], r["session"], r.get("limb", "")): r
-                    for r in self._s2_rows}
-        merged = []
-        for row in found:
-            key = (row["participant"], row["session"], row.get("limb", ""))
-            if key in existing:
-                old = existing[key].copy()
-                old.update({k: v for k, v in row.items()
-                            if not k.startswith("_")
-                            and k not in self._s2_group_cols})
-                old["_csv_path"] = row["_csv_path"]
-                old["_filename"] = row["_filename"]
-                merged.append(old)
-            else:
-                for gc in self._s2_group_cols:
-                    row[gc["name"]] = ""
-                merged.append(row)
-
-        merged.sort(key=lambda r: (r["participant"], r["session"], r.get("limb", "")))
+        merged = G.merge_rows(self._s2_rows, found, self._s2_group_cols)
         self._s2_rows = merged
         self._s2_refresh_tree()
         self._s2_update_status()
@@ -639,17 +524,8 @@ class Stage2Mixin:
         deriv_dir = (os.path.join(root_dir, "derivatives")
                      if os.path.isdir(os.path.join(root_dir, "derivatives"))
                      else root_dir)
-        design = {
-            "group_columns": self._s2_group_cols,
-            "group_values":  self._s2_group_vals,
-            "assignments": [
-                {k: v for k, v in row.items() if not k.startswith("_")}
-                for row in self._s2_rows
-            ],
-        }
-        path = os.path.join(deriv_dir, "twitch_torque_study_design.json")
-        with open(path, "w", encoding="utf-8") as fh:
-            json.dump(design, fh, indent=2)
+        path = G.save_design(deriv_dir, self._s2_group_cols, self._s2_group_vals,
+                             self._s2_rows)
         self._s2_status.config(text=f"💾 Design saved → {os.path.basename(path)}")
 
     def _s2_load_design(self):
@@ -666,11 +542,8 @@ class Stage2Mixin:
         if not path:
             return
         try:
-            with open(path, encoding="utf-8") as fh:
-                design = json.load(fh)
-            self._s2_group_cols = design.get("group_columns", [])
-            self._s2_group_vals = design.get("group_values", {})
-            self._s2_rows       = design.get("assignments", [])
+            (self._s2_group_cols, self._s2_group_vals,
+             self._s2_rows) = G.load_design(path)
             self._s2_rebuild_tree_columns()
             self._s2_refresh_tree()
             self._s2_update_status()
@@ -709,101 +582,16 @@ class Stage2Mixin:
                 "Could not locate the derivatives folder.", parent=self.root)
             return
 
-        group_col_names = [gc["name"] for gc in self._s2_group_cols]
-        all_frames  = []
-        skipped     = []
-
-        for row in included:
-            csv_path = row.get("_csv_path", "")
-            if not csv_path or not os.path.isfile(csv_path):
-                skipped.append(f"{row.get('participant','?')}/{row.get('session','?')} — CSV not found")
-                continue
-            try:
-                df = pd.read_csv(csv_path)
-            except Exception as e:
-                skipped.append(f"{row.get('participant','?')}: {e}")
-                continue
-            if df.empty:
-                skipped.append(f"{row.get('participant','?')} — empty CSV")
-                continue
-
-            # Prepend identity + design columns (right-to-left insertion)
-            for gc_name in reversed(group_col_names):
-                df.insert(0, gc_name, row.get(gc_name, ""))
-            df.insert(0, "Limb",        row.get("limb", ""))
-            df.insert(0, "Session",     row.get("session", ""))
-            df.insert(0, "Participant", row.get("participant", ""))
-
-            all_frames.append(df)
-
-        if not all_frames:
-            messagebox.showerror("No data",
-                "No session CSVs could be loaded.\n"
-                "Ensure Stage 1 has been completed.", parent=self.root)
+        try:
+            out = G.build_group_outputs(included, self._s2_group_cols, deriv_dir)
+        except ValueError as e:
+            messagebox.showerror("No data", str(e), parent=self.root)
             return
-
-        # ── 1. Trial-level file ───────────────────────────────────────────────
-        trials_df = pd.concat(all_frames, axis=0, ignore_index=True, sort=False)
-        trials_df.insert(trials_df.columns.get_loc("Index")
-                         if "Index" in trials_df.columns else 0,
-                         "TrialType", trial_type(trials_df))
-
-        id_cols = ["Participant", "Session", "Limb"] + group_col_names
-        sort_cols = [c for c in id_cols + ["StimCode", "TrialType",
-                                           "JointAngle", "Index"]
-                     if c in trials_df.columns]
-        trials_df = trials_df.sort_values(sort_cols).reset_index(drop=True)
-
-        trials_path = os.path.join(deriv_dir,
-                                   "twitch_torque_group_trials.csv")
-        trials_df.to_csv(trials_path, index=False)
-
-        # ── 2. Summary files (mean ± SD) ──────────────────────────────────────
-        by_cols = [c for c in id_cols + ["StimCode", "TrialType", "JointAngle"]
-                   if c in trials_df.columns]
-
-        # Base: exclude INVALID trials from both summaries
-        valid_df = (trials_df[trials_df["Trial_Invalid"].ne("INVALID")]
-                    if "Trial_Invalid" in trials_df.columns
-                    else trials_df.copy())
-
-        # Clean: also exclude FLAG trials (poor MVC quality)
-        clean_df = (valid_df[valid_df["Overall_Quality"].ne("FLAG")]
-                    if "Overall_Quality" in valid_df.columns
-                    else valid_df.copy())
-
-        metric_cols = _metric_cols_from_df(valid_df)
-
-        def _make_summary(data):
-            rows_out = []
-            for keys, grp in data.groupby(by_cols, dropna=False):
-                if not isinstance(keys, tuple):
-                    keys = (keys,)
-                row_out = dict(zip(by_cols, keys))
-                row_out["N_trials"] = len(grp)
-                for mc in metric_cols:
-                    col_data = pd.to_numeric(grp[mc], errors="coerce")
-                    valid    = col_data.dropna()
-                    row_out[f"{mc}_mean"]    = round(float(valid.mean()), 6) if len(valid) else np.nan
-                    row_out[f"{mc}_SD"]      = round(float(valid.std()),  6) if len(valid) > 1 else np.nan
-                    row_out[f"{mc}_N_valid"] = len(valid)
-                rows_out.append(row_out)
-            return pd.DataFrame(rows_out)
-
-        # Clean summary — no INVALID, no FLAG
-        summary_df   = _make_summary(clean_df)
-        summary_path = os.path.join(deriv_dir, "twitch_torque_group_summary.csv")
-        summary_df.to_csv(summary_path, index=False)
-
-        # All-flags summary — no INVALID but FLAG rows included
-        summary_all_df   = _make_summary(valid_df)
-        summary_all_path = os.path.join(deriv_dir, "twitch_torque_group_summary_allflags.csv")
-        summary_all_df.to_csv(summary_all_path, index=False)
+        trials_path, summary_path = out["trials_path"], out["summary_path"]
+        summary_all_path, skipped = out["summary_all_path"], out["skipped"]
+        n_sess, n_trials, n_summ = out["n_sessions"], out["n_trials"], out["n_summary"]
 
         # ── Report ────────────────────────────────────────────────────────────
-        n_sess   = len(all_frames)
-        n_trials = len(trials_df)
-        n_summ   = len(summary_df)
         msg = (f"Group analysis complete.\n\n"
                f"Sessions merged:   {n_sess}\n"
                f"Total trials:      {n_trials}\n"

@@ -2208,20 +2208,8 @@ class TwitchTorqueApp(_get_stage2_mixin(), ReferencesMixin):
         sub-003_250501.txt                   →  sub-003
         random_export.txt                    →  ""
         """
-        override = self._sub_label_override.get().strip()
-        if override:
-            return override
-
-        bn    = os.path.basename(filepath)
-        parts = bn.split('_')
-        sub   = next((p for p in parts if p.startswith('sub-')), '')
-        ses   = next((p for p in parts if p.startswith('ses-')), '')
-
-        if sub and ses:
-            return os.path.join(sub, ses)
-        elif sub:
-            return sub
-        return ''
+        from .workflow import sub_label_for_file
+        return sub_label_for_file(filepath, self._sub_label_override.get())
 
     def _set_inspector_state(self, state: str, msg: str):
         """
@@ -2546,23 +2534,14 @@ class TwitchTorqueApp(_get_stage2_mixin(), ReferencesMixin):
                 "Please select at least one stim code.")
             return
 
-        et, ec = [], []
-        for c in chosen:
-            times = self._loaded_stim_dict.get(c, [])
-            et.extend(times)
-            ec.extend([c] * len(times))
-        order = np.argsort(et)
-        et = np.array(et)[order]
-        ec = np.array(ec)[order]
-
-        # Drop events past end of signal
-        dur  = self._loaded_channel_data.start(torque_ch) + len(sig_raw) / fs_t
-        mask = et < dur
-        if not mask.any():
+        # Time order; events past the end of the torque channel dropped.
+        from .workflow import stim_events
+        dur = self._loaded_channel_data.start(torque_ch) + len(sig_raw) / fs_t
+        et, ec = stim_events(self._loaded_stim_dict, chosen, dur)
+        if not len(et):
             messagebox.showerror("No valid events",
                 "All stim times are past the end of the signal.")
             return
-        et, ec = et[mask], ec[mask]
 
         # Update FileEntry stim codes
         if self._current_file_entry is not None:
@@ -2708,8 +2687,6 @@ class TwitchTorqueApp(_get_stage2_mixin(), ReferencesMixin):
         path + the JSON's actual on-disk location, so differing cloud
         mount-points are handled transparently.
         """
-        from .dataset_session import _to_rel  # relative-path helper
-
         deriv = self.derivatives_path.get()
         fe    = self._current_file_entry
         if not deriv or not fe:
@@ -2721,11 +2698,8 @@ class TwitchTorqueApp(_get_stage2_mixin(), ReferencesMixin):
             save_dir = naming.output_dir(deriv, sub_label)
             savepath = os.path.join(save_dir, naming.session_json(fe.path))
 
-            # Store source_file relative to the session JSON directory so
-            # the path resolves correctly on any machine / cloud mount-point.
-            rel_source = _to_rel(fe.path, save_dir)
-
             from . import provenance as P
+            from .workflow import session_payload
             previous = {}
             if os.path.isfile(savepath):
                 try:
@@ -2733,44 +2707,14 @@ class TwitchTorqueApp(_get_stage2_mixin(), ReferencesMixin):
                         previous = json.load(fh)
                 except (OSError, ValueError):
                     previous = {}
-            insp_session = inspector.to_session_dict()
-
-            payload = {
-                "saved_at":          datetime.datetime.now().isoformat(),
-                "tool_version":      TOOL_VERSION,
-                "analyst":           P.analyst_name(),
-                # Relative path — resolved on load using the JSON's own location
-                "source_file":       rel_source,
-                # Absolute path kept as a human-readable hint only; not used
-                # programmatically on load (avoids machine-specific breakage).
-                "source_file_abs_hint": fe.path,
-                "torque_channel":    inspector.torque_channel,
-                # Needed to reproduce the analysis without a person present.
-                # "flipped" is leg-dependent on a Biodex; "marker_source"
-                # stops a re-run guessing the event channel and silently
-                # picking Keyboard instead of DigMark.
-                "flipped":           bool(getattr(inspector, "flipped", False)),
-                "marker_source":     self._source_var.get(),
-                "fs":                inspector.fs,   # the torque channel's rate
-                "stim_codes":        [c for c, v in self._stim_code_vars.items()
-                                      if v.get()],
-                "filter_settings":   getattr(inspector, 'filter_settings',
-                                               self._last_filter_settings),
-                "sub_label":         self._bids_sub_label_for_file(fe.path),
-                # Per-file copy of the analysis settings. The shared
-                # definitions file shows only the current state, so this is
-                # what ties a particular result to the thresholds it used.
-                "settings":          app_settings.as_dict(),
-                "inspector_session": insp_session,
-            }
-            # Keys this version does not write (a study's own scripts add
-            # some) are carried over, and the history is appended to.
-            for k, v in previous.items():
-                payload.setdefault(k, v)
-            payload["history"] = list(previous.get("history") or []) + [
-                P.history_entry("saved", previous or None, insp_session,
-                                previous_version=(P.session_version(previous)
-                                                  if previous else ""))]
+            payload = session_payload(
+                inspector, fe.path, save_dir,
+                marker_source=self._source_var.get(),
+                stim_codes=[c for c, v in self._stim_code_vars.items() if v.get()],
+                filter_settings=self._last_filter_settings,
+                sub_label=sub_label, settings=app_settings.as_dict(),
+                analyst=P.analyst_name(), tool_version=TOOL_VERSION,
+                previous=previous)
             P.save_json_atomic(savepath, payload)
 
             fe.derivatives_json = savepath

@@ -53,8 +53,8 @@ FS = 1000.0
 @pytest.fixture
 def insp(tk_root, monkeypatch):
     from twitch_torque import inspector as I
-    from twitch_torque.inspector_angles import AnglesMixin
-    monkeypatch.setattr(AnglesMixin, '_position_memory', [])
+    from twitch_torque.inspector_model import AnglesState
+    monkeypatch.setattr(AnglesState, '_position_memory', [])
     t = np.arange(0, 60, 1 / FS)
     tq = np.zeros(t.size)
     pos = np.where(t < 30, 1.5, 15.0)

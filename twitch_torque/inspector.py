@@ -22,11 +22,10 @@ from collections import OrderedDict
 from matplotlib.figure import Figure
 from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg, NavigationToolbar2Tk
 
-from .metrics import calc_metrics
 from .filters import describe as describe_filter
 from .inspector_interaction import InspectorInteractionMixin
-from .overlays import OverlayMixin
 from .inspector_angles import AnglesMixin
+from .inspector_model import InspectorModel, DEFAULT_JOINT_ANGLE, DEFAULT_JOINT_ANGLES
 
 # ── display constants ─────────────────────────────────────────────────────────
 # The twitch and MVC windows are shared with the PNG figures, so a figure
@@ -38,11 +37,9 @@ from .figures import TWITCH_PRE_S, TWITCH_POST_S, MVC_PAD_S, FIG_RIGHT_MARGIN
 OVERVIEW_PAD_S = 10.0
 _ON_CONTRACTION_COLOUR = '#b26b00'      # dark amber: readable as text on white
 _SPAN_COLOUR = '#fbb315'
-DEFAULT_JOINT_ANGLE  = '80deg'
-DEFAULT_JOINT_ANGLES = ['80deg', '30deg']
 
 
-class TwitchInspectorWindow(InspectorInteractionMixin, AnglesMixin, OverlayMixin):
+class TwitchInspectorWindow(InspectorInteractionMixin, AnglesMixin, InspectorModel):
     """
     Full-screen interactive inspector for one loaded Spike2 file.
 
@@ -68,81 +65,22 @@ class TwitchInspectorWindow(InspectorInteractionMixin, AnglesMixin, OverlayMixin
                  on_finish=None, session_data=None,
                  sig_raw=None, filter_settings=None):
 
-        self.parent        = parent
-        self.sig           = sig
-        self.fs            = fs
-        self.times         = np.array(times)
-        self.codes         = np.array(codes)
-        self.input_file    = input_file
-        # The inspector's OWN copy. It replaces the torque channel's entry
-        # with the flipped, filtered signal (so the extra-channel panel shows
-        # what is being analysed); writing that into the app's dict would
-        # make the app's "raw" data flipped and filtered too, and a second
-        # inspector open would flip and filter it again.
-        self.channel_data  = (channel_data.copy() if channel_data else {})
-        # Untouched recorded signals, for switching the torque channel.
-        self._raw_channels = (channel_data.copy() if channel_data else {})
-        self.torque_channel = torque_channel
-        # Polarity decision for the torque channel; the app sets it after
-        # construction, and a channel switch makes a new one.
-        self.flipped = False
-        self.on_finish     = on_finish
-
-        # Raw (pre-filter) signal — kept so filter can be re-applied live
-        self.sig_raw         = sig_raw if sig_raw is not None else sig.copy()
-        self.filter_settings: dict = filter_settings or {}
-        self._filter_fn      = None
-
-        self._auto_detected: set = set()
-
-        # ── Trial bookkeeping ─────────────────────────────────────────────────
-        self.unique = sorted(set(self.codes))
-        self.by     = {c: np.where(self.codes == c)[0] for c in self.unique}
-        self.cur    = self.unique[0]
-        self.idx    = int(self.by[self.cur][0])
-        self.t      = np.arange(len(sig)) / fs
-
-        # Per-trial state dicts — MUST be initialised before any method that
-        # references them (including _apply_filter_settings and _restore_session)
-        self.onsets:        dict = {}
-        self.offsets:       dict = {}
-        self.metrics:       dict = {}
-        self.joint_angles:  dict = {i: DEFAULT_JOINT_ANGLE for i in range(len(times))}
-        self.invalid_trials: set = set()
-        # Audit: trials shown on screen, and whether this session has known
-        # that (and which marks were auto-placed) from the start. A session
-        # saved before 1.2.0 did not record either.
-        self.viewed:        set = set()
-        self.audit_known         = True
-        self.mvc_onsets:    dict = {}
-        self.mvc_offsets:   dict = {}
-
-        # Transient MVC click state
-        self.mvc_mode        = False
-        self.view_mvc        = False
-        self.saved_xlim      = None
-        self.saved_ylim      = None
-
-        # ── Apply filter (needs self.metrics et al to be initialised first) ───
-        if filter_settings:
-            self._apply_filter_settings(filter_settings, redraw=False)
-
-        # ── Restore from session if provided ─────────────────────────────────
-        if session_data:
-            self._restore_session(session_data)
-
-        # ── Joint position per stimulus, from a position channel ─────────────
-        # A session that recorded its choice (even "none") keeps it; an
-        # older one, or a new file, looks for a position channel by name.
-        if session_data and 'angle_channel' in session_data:
-            self._init_angles(session_data.get('angle_channel') or '')
-        else:
-            self._init_angles()
+        self.parent = parent
+        self.on_finish = on_finish
+        # All state, the restored session and the joint positions: the
+        # model shared with the browser edition (inspector_model.py).
+        InspectorModel.__init__(
+            self, sig, fs, times, codes, input_file=input_file,
+            channel_data=channel_data, torque_channel=torque_channel,
+            session_data=session_data, sig_raw=sig_raw,
+            filter_settings=filter_settings)
+        self.saved_xlim = None
+        self.saved_ylim = None
 
         # ── Build window ─────────────────────────────────────────────────────
         self.window = tk.Toplevel(parent)
         self.window.title(f"Twitch Torque Inspector — {input_file}")
-        if getattr(self, 'filter_error', None):
+        if self.filter_error:
             # Raised before the window existed (start-up or session restore).
             self.window.after(300, lambda: messagebox.showerror(
                 'Filter not applied',
@@ -336,182 +274,6 @@ class TwitchInspectorWindow(InspectorInteractionMixin, AnglesMixin, OverlayMixin
 
     # ── Session serialisation ────────────────────────────────────────────────
 
-    def to_session_dict(self) -> dict:
-        """
-        Serialise all user decisions to a JSON-safe dict.
-
-        Keys for per-trial data are the stimulus timestamp (as a string
-        with full float precision) rather than array indices.  This makes
-        the session portable across re-opens where a different subset of
-        stim codes may be chosen — the timestamps are stable, indices are not.
-        """
-
-        def _f(v):
-            if isinstance(v, (np.floating, float)):
-                return None if np.isnan(v) else float(v)
-            if isinstance(v, (np.integer, int)):
-                return int(v)
-            return v
-
-        def _by_ts(d: dict) -> dict:
-            """Convert {array_idx: value} → {"stim_time_str": value}."""
-            out = {}
-            for idx, val in d.items():
-                if 0 <= int(idx) < len(self.times):
-                    ts_key = f"{self.times[int(idx)]:.6f}"
-                    out[ts_key] = _f(val)
-            return out
-
-        def _invalid_by_ts() -> list:
-            return [f"{self.times[i]:.6f}"
-                    for i in self.invalid_trials
-                    if 0 <= i < len(self.times)]
-
-        def _angles_by_ts() -> dict:
-            out = {}
-            for idx, val in self.joint_angles.items():
-                if 0 <= int(idx) < len(self.times):
-                    ts_key = f"{self.times[int(idx)]:.6f}"
-                    out[ts_key] = val
-            return out
-
-        # Stim-time of the currently viewed trial for position restore
-        cur_stim_t = (f"{self.times[self.idx]:.6f}"
-                      if 0 <= self.idx < len(self.times) else None)
-
-        return {
-            "schema":          2,          # v2 uses timestamp keys
-            "onsets":          _by_ts(self.onsets),
-            "offsets":         _by_ts(self.offsets),
-            "mvc_onsets":      _by_ts(self.mvc_onsets),
-            "mvc_offsets":     _by_ts(self.mvc_offsets),
-            "joint_angles":    _angles_by_ts(),
-            # The position channel used to sort angles ("" = none chosen).
-            "angle_channel":   getattr(self, 'angle_channel', None) or '',
-            "invalid_trials":  _invalid_by_ts(),
-            # Audit (1.2.0+): auto-placed marks never confirmed, and trials
-            # that were shown on screen.
-            "provisional":     sorted([f"{self.times[i]:.6f}", n]
-                                      for i, n in getattr(self, 'provisional', ())
-                                      if 0 <= i < len(self.times)),
-            "viewed":          sorted(f"{self.times[i]:.6f}" for i in self.viewed
-                                      if 0 <= i < len(self.times)),
-            "audit_known":     bool(self.audit_known),
-            "filter_settings": self.filter_settings,
-            "stim_var":        self.stim_var.get() if hasattr(self, 'stim_var') else self.cur,
-            "cur_stim_t":      cur_stim_t,
-            # Legacy fields kept for any v1 reader that might exist
-            "cur_idx":         self.idx,
-        }
-
-    def _restore_session(self, data: dict):
-        """
-        Re-apply a previously saved session dict.
-
-        Supports both schema v2 (timestamp keys, preferred) and the legacy
-        v1 format (integer array-index keys).  v2 restores correctly even
-        when a different stim-code subset is selected on re-open.
-        """
-        schema = int(data.get("schema", 1))
-
-        if schema >= 2:
-            # ── v2: keys are stim-time strings ──────────────────────────────
-            # Build a lookup: rounded-timestamp-string → current array index
-            ts_to_idx = {f"{t:.6f}": i for i, t in enumerate(self.times)}
-
-            def _remap(d: dict) -> dict:
-                """Map saved {ts: value} back to {current_idx: value}."""
-                out = {}
-                for ts_key, val in d.items():
-                    if val is None:
-                        continue
-                    idx = ts_to_idx.get(ts_key)
-                    if idx is not None:
-                        out[idx] = val
-                return out
-
-            self.onsets       = _remap(data.get("onsets",     {}))
-            self.offsets      = _remap(data.get("offsets",    {}))
-            self.mvc_onsets   = _remap(data.get("mvc_onsets", {}))
-            self.mvc_offsets  = _remap(data.get("mvc_offsets",{}))
-
-            angles_raw = data.get("joint_angles", {})
-            self.joint_angles = {}
-            for ts_key, val in angles_raw.items():
-                idx = ts_to_idx.get(ts_key)
-                if idx is not None:
-                    self.joint_angles[idx] = val
-            # Fill any missing angles with the default
-            for i in range(len(self.times)):
-                self.joint_angles.setdefault(i, DEFAULT_JOINT_ANGLE)
-
-            self.invalid_trials = set()
-            for ts_key in data.get("invalid_trials", []):
-                idx = ts_to_idx.get(ts_key)
-                if idx is not None:
-                    self.invalid_trials.add(idx)
-
-            # Restore cursor position by stim time
-            cur_ts = data.get("cur_stim_t")
-            if cur_ts and cur_ts in ts_to_idx:
-                saved_idx = ts_to_idx[cur_ts]
-                if 0 <= saved_idx < len(self.times):
-                    self.idx = saved_idx
-                    code = self.codes[self.idx]
-                    if code in self.by:
-                        self.cur = code
-
-            # Audit fields (1.2.0+). Without them, which marks were checked
-            # and which trials were looked at is unknown, and the export
-            # says "not recorded" rather than implying they all were.
-            self.audit_known = bool(data.get("audit_known", False))
-            self.viewed = {ts_to_idx[t] for t in data.get("viewed", []) if t in ts_to_idx}
-            self._restored_provisional = {
-                (ts_to_idx[t], n) for t, n in data.get("provisional", [])
-                if t in ts_to_idx}
-
-        else:
-            self.audit_known = False
-            # ── v1 legacy: keys are integer array indices ────────────────────
-            # These are only reliable if exactly the same stim-code subset is
-            # chosen — best-effort restore.
-            self.onsets       = {int(k): v for k, v in data.get("onsets",     {}).items() if v is not None}
-            self.offsets      = {int(k): v for k, v in data.get("offsets",    {}).items() if v is not None}
-            self.mvc_onsets   = {int(k): v for k, v in data.get("mvc_onsets", {}).items() if v is not None}
-            self.mvc_offsets  = {int(k): v for k, v in data.get("mvc_offsets",{}).items() if v is not None}
-            self.joint_angles = {int(k): v for k, v in data.get("joint_angles",{}).items()}
-            for i in range(len(self.times)):
-                self.joint_angles.setdefault(i, DEFAULT_JOINT_ANGLE)
-            self.invalid_trials = set(int(i) for i in data.get("invalid_trials", []))
-
-            saved_idx = data.get("cur_idx", 0)
-            if 0 <= saved_idx < len(self.times):
-                self.idx = saved_idx
-                code = self.codes[self.idx]
-                if code in self.by:
-                    self.cur = code
-
-        # ── Common: restore filter then recompute metrics ────────────────────
-        saved_filter = data.get("filter_settings")
-        if saved_filter:
-            self._apply_filter_settings(saved_filter, redraw=False)
-
-        for i in range(len(self.times)):
-            on  = self.onsets.get(i)
-            off = self.offsets.get(i)
-            if on is not None and off is not None:
-                self.metrics[i] = calc_metrics(
-                    self.sig, self.fs, on, off, self.times[i],
-                    is_superimposed=(i in self.mvc_onsets),
-                    chan_t0=self.chan_t0)
-
-        # Mark all trials that already have MVC onsets as auto-detected
-        # so navigation doesn't re-trigger the auto-view-switch
-        for i in self.mvc_onsets:
-            self._auto_detected.add(i)
-        # Also mark resting twitch trials that already have onset/offset set
-        for i in self.onsets:
-            self._auto_detected.add(i)
 
     # ── State helpers ────────────────────────────────────────────────────────
 
@@ -528,22 +290,12 @@ class TwitchInspectorWindow(InspectorInteractionMixin, AnglesMixin, OverlayMixin
         self._draw(preserve=True)
 
     def _toggle_invalid(self):
-        if self.idx in self.invalid_trials:
-            self.invalid_trials.discard(self.idx)
-        else:
-            self.invalid_trials.add(self.idx)
+        self.toggle_invalid()
         self._draw(preserve=True)
 
     def _clear_current_marks(self):
         """Clear all onset/offset/MVC marks for the current trial."""
-        self.onsets.pop(self.idx, None)
-        self.offsets.pop(self.idx, None)
-        self.mvc_onsets.pop(self.idx, None)
-        self.mvc_offsets.pop(self.idx, None)
-        self.metrics.pop(self.idx, None)
-        # Allow auto-view to trigger again for MVC trials
-        self._auto_detected.discard(self.idx)
-        self.view_mvc = False
+        self.clear_marks()
         self._draw(preserve=False)
 
     def _update_invalid_btn(self):
@@ -554,35 +306,6 @@ class TwitchInspectorWindow(InspectorInteractionMixin, AnglesMixin, OverlayMixin
             bg, fg = self._btn_colours
             self.invalid_btn.config(text='Mark Invalid', bg=bg, fg=fg)
 
-    def _channel_rate(self, name) -> float:
-        """Sampling rate of channel *name* (the torque rate if unrecorded)."""
-        return float(getattr(self.channel_data, 'fs', {}).get(name, self.fs))
-
-    def _channel_start(self, name) -> float:
-        return float(getattr(self.channel_data, 't_start', {}).get(name, 0.0))
-
-    @property
-    def chan_t0(self) -> float:
-        """Start time (s) of the torque channel on the stimulus-time clock."""
-        return float(getattr(self.channel_data, 't_start', {})
-                     .get(self.torque_channel, 0.0))
-
-    def _plateau_ratio(self, i):
-        """(ratio, warning) for trial *i*, from the exporter's own rule."""
-        from . import exporter_va_v2 as _E
-        return _E._plateau_ratio(self.sig, self.fs, self.mvc_onsets,
-                                 self.times, i, self.chan_t0)
-
-    def _overall_quality(self, i) -> str:
-        """Overall_Quality for trial *i*, exactly as the export will write it.
-
-        Computed by the exporter from the current marks, so the label and
-        the CSV cannot disagree (the submaximal check compares PreMVCPeak
-        across MVC trials at the same joint angle, which needs every row).
-        """
-        from . import exporter_va_v2 as _E
-        df = _E.build_results_dataframe(self)
-        return str(df.loc[i, 'Overall_Quality'])
 
     def _update_quality_label(self, i):
         q = self._overall_quality(i)
@@ -598,24 +321,19 @@ class TwitchInspectorWindow(InspectorInteractionMixin, AnglesMixin, OverlayMixin
 
     def _change(self, *_):
         self._save_current_angle()
-        self.cur = self.stim_var.get()
-        self.idx = int(self.by[self.cur][0])
+        self.select_code(self.stim_var.get())
         self.saved_xlim = self.saved_ylim = None
         self._draw()
 
     def _next(self):
         self._save_current_angle()
-        lst = self.by[self.cur]
-        pos = lst.tolist().index(self.idx)
-        self.idx = int(lst[(pos + 1) % len(lst)])
+        self.step(1)
         self.saved_xlim = self.saved_ylim = None
         self._draw()
 
     def _back(self):
         self._save_current_angle()
-        lst = self.by[self.cur]
-        pos = lst.tolist().index(self.idx)
-        self.idx = int(lst[(pos - 1) % len(lst)])
+        self.step(-1)
         self.saved_xlim = self.saved_ylim = None
         self._draw()
 
@@ -658,96 +376,10 @@ class TwitchInspectorWindow(InspectorInteractionMixin, AnglesMixin, OverlayMixin
                      'Review each trial and adjust marks as needed.',
                      parent=self.window)
 
-    def _auto_detect_twitch(self, i: int | None = None) -> bool:
-        """
-        Auto-detect onset and offset for trial *i* (default: current trial).
-
-        Uses numpy vectorised operations throughout — no Python sample loop.
-
-        Returns False without modifying anything if the trial appears to be
-        a superimposed twitch (levels.SignalLevels.on_contraction) — those
-        require MVC onset/offset placement first.
-        """
-        if i is None:
-            i = self.idx
-
-        stim_t = self.stim_on_signal_clock(i)
-        fs     = self.fs
-        sig    = self.sig
-
-        # Baseline: up to 500 ms before stim
-        bl_end   = int(stim_t * fs)
-        bl_start = max(0, bl_end - int(0.500 * fs))
-        if bl_end <= bl_start:
-            return False
-
-        bl_seg    = sig[bl_start:bl_end]
-        baseline  = float(bl_seg.mean())
-
-        # On an MVC plateau this detector cannot work; the analyst places
-        # MVC marks instead.
-        if self.on_contraction(i):
-            return False
-
-        threshold = baseline + max(3.0 * float(bl_seg.std()),
-                                   self.levels.noise_floor(bl_end))
-
-        # Search window: stim → stim + 3 s
-        s_start = bl_end
-        s_end   = min(len(sig), bl_end + int(3.0 * fs))
-        if s_end <= s_start:
-            return False
-
-        seg      = sig[s_start:s_end]
-        above    = seg > threshold          # boolean array, no Python loop
-        min_dur  = max(1, int(0.010 * fs))  # 10 ms
-
-        # Find first run of min_dur consecutive True values using cumsum trick
-        # cumsum resets at each False, so we look for first cumsum >= min_dur
-        cumsum = np.cumsum(above)
-        # Reset at each False by subtracting the cumsum at the last False
-        reset  = np.maximum.accumulate(cumsum * (~above))
-        run    = cumsum - reset
-        hits   = np.where(run >= min_dur)[0]
-        if len(hits) == 0:
-            return False
-
-        # The run started min_dur samples before the first hit
-        onset_idx = int(hits[0]) - min_dur + 1
-        onset_t   = (s_start + onset_idx) / fs
-
-        # Peak within onset → onset + 2 s
-        peak_end = min(len(seg), onset_idx + int(2.0 * fs))
-        peak_rel = int(np.argmax(seg[onset_idx:peak_end])) + onset_idx
-
-        # Offset: first sample after peak below threshold
-        post_peak = above[peak_rel:]
-        off_hits  = np.where(~post_peak)[0]
-        offset_idx = (int(off_hits[0]) + peak_rel) if len(off_hits) else len(seg) - 1
-        offset_t   = (s_start + offset_idx) / fs
-
-        if offset_t <= onset_t or (offset_t - onset_t) < 0.020:
-            return False
-
-        self.onsets[i]  = onset_t
-        self.offsets[i] = offset_t
-        # Found by the detector, not by a person: unconfirmed until dragged
-        # or clicked, like any auto-placed mark.
-        self._mark_provisional(i, "onsets", "offsets")
-        return True
 
     def _auto_detect_all(self):
         """Auto-detect onset/offset for all trials that have neither set yet."""
-        n_done = n_fail = 0
-        for i in range(len(self.times)):
-            if i in self.invalid_trials:
-                continue
-            if i in self.onsets and i in self.offsets:
-                continue
-            if self._auto_detect_twitch(i):
-                n_done += 1
-            else:
-                n_fail += 1
+        n_done, n_fail = self.auto_detect_all()
         self._draw(preserve=False)
         return n_done, n_fail
 
@@ -766,82 +398,36 @@ class TwitchInspectorWindow(InspectorInteractionMixin, AnglesMixin, OverlayMixin
         if getattr(getattr(self, "toolbar", None), "mode", ""):
             return
 
-        if self.view_mvc:
-            if ev.button == 1:
-                self.mvc_onsets[self.idx]  = ev.xdata
-                self._confirm(self.idx, "mvc_onsets")
-            elif ev.button == 3:
-                self.mvc_offsets[self.idx] = ev.xdata
-                self._confirm(self.idx, "mvc_offsets")
-            # If both marks are now set, automatically switch to twitch view
-            # so the user can immediately review and set the superimposed onset/offset
-            if (self.idx in self.mvc_onsets and self.idx in self.mvc_offsets):
-                self.view_mvc = False
-            self._draw(preserve=False)
+        if ev.button not in (1, 3):
             return
-
-        if ev.button == 1:
-            self.onsets[self.idx]  = ev.xdata
-            self._confirm(self.idx, "onsets")
-        elif ev.button == 3:
-            self.offsets[self.idx] = ev.xdata
-            self._confirm(self.idx, "offsets")
-        self._draw(preserve=True)
+        mvc = self.view_mvc
+        # Placing both MVC marks returns to the twitch view, so the
+        # superimposed twitch's own marks can be set straight away.
+        self.place_mark('onset' if ev.button == 1 else 'offset', ev.xdata)
+        self._draw(preserve=not mvc)
 
     # ── Live filter controls ─────────────────────────────────────────────────
 
     def _apply_filter_settings(self, settings: dict, redraw: bool = True):
-        """
-        Build a filter function from *settings* and re-apply it to sig_raw.
-        Updates self.sig in-place so all existing marks remain valid
-        (they store times in seconds, not sample indices).
-        """
-        from .filters import build_filter_fn, FilterSettingsError
-        settings = dict(settings or {})
+        """Re-filter the raw signal with *settings* (InspectorModel.apply_filter),
+        saying so when they cannot be used and keeping the filter in force."""
+        if not hasattr(self, 'window'):
+            # During construction: the model records the error for the
+            # window to show once it exists.
+            return InspectorModel._apply_filter_settings(self, settings, redraw=False)
+        from .filters import FilterSettingsError, describe
         try:
-            fn = build_filter_fn(settings, self.fs)
+            self.apply_filter(settings)
         except FilterSettingsError as exc:
-            # Keep whatever filter is in force; never fall back silently to
-            # a different one.
-            if hasattr(self, 'window'):
-                messagebox.showerror('Filter not applied',
-                                     f'These filter settings cannot be used: {exc}',
-                                     parent=self.window)
-            else:
-                self.filter_error = str(exc)
+            messagebox.showerror('Filter not applied',
+                                 f'These filter settings cannot be used: {exc}',
+                                 parent=self.window)
             return
-
-        self._filter_fn      = fn
-        self.filter_settings = settings
-
-        # Re-apply to raw signal
-        if self._filter_fn is not None:
-            self.sig = self._filter_fn(self.sig_raw.copy())
-        else:
-            self.sig = self.sig_raw.copy()
-
-        # Update all channel_data copies that equal the old torque channel
-        # (so the extra-channel panel is also updated if torque is selected)
-        self.channel_data[self.torque_channel] = self.sig
-
-        # Recompute any already-marked metrics on the new signal
-        for i in list(self.metrics.keys()):
-            on  = self.onsets.get(i)
-            off = self.offsets.get(i)
-            if on is not None and off is not None:
-                self.metrics[i] = calc_metrics(
-                    self.sig, self.fs, on, off, self.times[i],
-                    is_superimposed=(i in self.mvc_onsets),
-                    chan_t0=self.chan_t0)
-
-        # Update filter status label
         if hasattr(self, '_filter_status_lbl'):
-            from .filters import describe
-            on = fn is not None
+            on = self._filter_fn is not None
             self._filter_status_lbl.config(
-                text=describe(settings) if on else 'No filter',
+                text=describe(self.filter_settings) if on else 'No filter',
                 fg='#2196F3' if on else '#888')
-
         if redraw:
             self._draw()
 
@@ -885,8 +471,7 @@ class TwitchInspectorWindow(InspectorInteractionMixin, AnglesMixin, OverlayMixin
         if new_ch == self.torque_channel or new_ch not in self.channel_data:
             return
         if self.onsets or self.offsets or self.mvc_onsets:
-            from tkinter import messagebox as _mb
-            if not _mb.askyesno(
+            if not messagebox.askyesno(
                     'Switch channel?',
                     f'Switch torque channel to "{new_ch}"?\n\n'
                     'All current onset/offset/MVC marks will be cleared.',
@@ -894,48 +479,19 @@ class TwitchInspectorWindow(InspectorInteractionMixin, AnglesMixin, OverlayMixin
                 # Revert combobox
                 self.torque_ch_var.set(self.torque_channel)
                 return
-        # Everything the analysis uses is rebuilt for the new channel: its
-        # own sampling rate, its own polarity decision and the filter at that
-        # rate. Build the filter first, so an impossible one stops the switch
-        # rather than leaving a half-switched inspector.
-        from .filters import build_filter_fn, FilterSettingsError
+        from .filters import FilterSettingsError
         from .flip_polarity_v2 import auto_flip_if_needed
-        fs_new = self._channel_rate(new_ch)
         try:
-            fn = build_filter_fn(self.filter_settings, fs_new)
+            self.switch_torque_channel(
+                new_ch, decide_flip=lambda raw, fs: auto_flip_if_needed(
+                    raw, fs, parent=self.window))
         except FilterSettingsError as exc:
             messagebox.showerror(
                 'Channel not switched',
                 f'The filter in force cannot be used on "{new_ch}" at '
-                f'{fs_new:g} Hz: {exc}', parent=self.window)
+                f'{self._channel_rate(new_ch):g} Hz: {exc}', parent=self.window)
             self.torque_ch_var.set(self.torque_channel)
             return
-        raw, flipped = auto_flip_if_needed(
-            np.asarray(self._raw_channels[new_ch], dtype=float).copy(),
-            fs_new, parent=self.window)
-
-        old_ch = self.torque_channel
-        if old_ch in self._raw_channels:
-            self.channel_data[old_ch] = self._raw_channels[old_ch]
-        self.torque_channel = new_ch
-        self.fs = fs_new
-        self.flipped = bool(flipped)
-        self.sig_raw = raw
-        self._filter_fn = fn
-        self.sig = fn(raw.copy()) if fn is not None else raw.copy()
-        self.channel_data[new_ch] = self.sig
-        self.t = np.arange(len(self.sig)) / self.fs
-
-        # Marks were made on the old signal.
-        self.onsets.clear()
-        self.offsets.clear()
-        self.mvc_onsets.clear()
-        self.mvc_offsets.clear()
-        self.metrics.clear()
-        self._auto_detected.clear()
-        self._autoplaced.clear()
-        self.provisional.clear()
-        self.mvc_mode = False
         if self.emg_var.get() == new_ch:
             self.emg_var.set('None')
         self.saved_xlim = self.saved_ylim = None
@@ -1086,8 +642,9 @@ class TwitchInspectorWindow(InspectorInteractionMixin, AnglesMixin, OverlayMixin
         """
         cen = self.stim_on_signal_clock(self.idx)
 
-        # Provisional marks for this trial, placed once on first arrival.
-        self._maybe_autoplace(self.idx)
+        # Provisional marks (once), viewed, and the MVC view on the first
+        # visit to a stimulus on a contraction (InspectorModel.arrive).
+        self.arrive()
 
         # ── Sync UI widgets ───────────────────────────────────────────────────
         self.angle_var.set(self.joint_angles.get(self.idx, DEFAULT_JOINT_ANGLE))
@@ -1102,8 +659,6 @@ class TwitchInspectorWindow(InspectorInteractionMixin, AnglesMixin, OverlayMixin
             self.saved_xlim = self.ax.get_xlim()
             self.saved_ylim = self.ax.get_ylim()
 
-        self.viewed.add(self.idx)
-
         # ── Single clear ──────────────────────────────────────────────────────
         self.ax.cla()
         # Keep the overview's box on whatever the working view shows,
@@ -1113,17 +668,6 @@ class TwitchInspectorWindow(InspectorInteractionMixin, AnglesMixin, OverlayMixin
 
         angle_str   = f'  [{self.joint_angles.get(self.idx, "")}{self.position_text(self.idx)}]'
         invalid_str = '  [INVALID]' if self.idx in self.invalid_trials else ''
-
-        # ── Auto-set MVC view on first visit to a high-baseline trial ──────────
-        # If this trial has no MVC marks yet and the baseline is high (MVC plateau),
-        # automatically switch to the wide MVC view so the user can place marks —
-        # rather than showing the confusing zoomed-in superimposed twitch view.
-        if (self.idx not in self.mvc_onsets
-                and not self.mvc_mode
-                and self.idx not in self._auto_detected):
-            if self.on_contraction(self.idx):
-                self.view_mvc = True   # show wide MVC window automatically
-                self._auto_detected.add(self.idx)  # only auto-switch once
 
         # ══════════════════════════════════════════════════════════════════════
         # BRANCH C — MVC view (Toggle MVC View button active)
