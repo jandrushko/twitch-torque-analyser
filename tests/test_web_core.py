@@ -189,6 +189,11 @@ def test_session_payload_resolves_back(tmp_path):
     info = restore_info(p, str(save_dir))
     assert os.path.normpath(info['source']) == os.path.normpath(str(rec))
     assert info['stim_codes'] == ['A', 'F'] and info['marker_source'] == 'DigMark'
+    # "No filter" is restored as no filter; a session that does not say
+    # leaves the choice to the caller.
+    assert restore_info({'filter_settings': {}}, '')['filter_settings'] == {}
+    assert restore_info({'filter_settings': {'lp': 20.0}}, '')['filter_settings'] == {'lp': 20.0}
+    assert restore_info({}, '')['filter_settings'] is None
 
 
 # ── Group outputs ─────────────────────────────────────────────────────────────

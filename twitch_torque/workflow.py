@@ -126,6 +126,8 @@ def restore_info(saved: dict, json_dir: str) -> dict:
         "inspector_session": saved.get("inspector_session"),
         "stim_codes": list(saved.get("stim_codes") or []),
         "torque_channel": saved.get("torque_channel", "") or "",
-        "filter_settings": saved.get("filter_settings") or {},
+        # None when the session does not say (older files); {} is "no filter".
+        "filter_settings": (saved.get("filter_settings") or {})
+        if "filter_settings" in saved else None,
         "marker_source": saved.get("marker_source", "") or "",
     }

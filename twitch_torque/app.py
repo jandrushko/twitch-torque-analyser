@@ -2167,12 +2167,17 @@ class TwitchTorqueApp(_get_stage2_mixin(), ReferencesMixin):
                 if saved_ch:
                     fe.torque_channel = saved_ch
                     self._channel_var.set(saved_ch)
-                # Restore filter settings so the label updates correctly
-                saved_filt = saved.get("filter_settings", {})
-                if saved_filt:
+                # Restore the filter the marks were made with. An empty one
+                # is a choice too (no filter): it used to be skipped, so the
+                # file reopened with the previous file's filter or the
+                # default low-pass instead.
+                if "filter_settings" in saved:
+                    saved_filt = saved.get("filter_settings") or {}
                     self._last_filter_settings = saved_filt
-                    self._filter_lbl.config(text=filter_describe(saved_filt),
-                                            fg='#2196F3')
+                    self._filter_lbl.config(
+                        text=filter_describe(saved_filt) if saved_filt
+                        else "No filter (pass-through)",
+                        fg='#2196F3' if saved_filt else '#888')
                 if fe.stim_codes:
                     self._log(f"💾 Restored session — {len(fe.stim_codes)} stim code(s): "
                               f"{', '.join(fe.stim_codes)}")

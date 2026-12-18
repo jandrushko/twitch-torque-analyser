@@ -17,9 +17,17 @@ The desktop windows now only draw and ask: `TwitchInspectorWindow` is the
 model plus Tk, `Stage2Mixin` calls `group.py`, and the app calls
 `workflow.py`.
 
-One real fix came out of this: the per-file summaries imported the Stage 2
-tab (and with it Tk) to find the metric columns, so no export could have run
-without Tk. They now use `group.py`.
+Two real fixes came out of this:
+
+- The per-file summaries imported the Stage 2 tab (and with it Tk) to find
+  the metric columns, so no export could have run without Tk. They now use
+  `group.py`.
+- A recording whose session was saved with **no filter** reopened with the
+  filter of the file opened before it (the 50 Hz low-pass default, at first),
+  because an empty filter was read as "nothing saved". The marks were made on
+  the unfiltered signal, so reviewing them again showed a different trace,
+  and finishing again exported filtered metrics. It now reopens unfiltered.
+  "Update to this version" was not affected: it always used the saved filter.
 
 ## How it was checked
 
