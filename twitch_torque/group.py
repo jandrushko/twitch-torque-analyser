@@ -88,7 +88,10 @@ def scan_study(deriv_dir: str) -> list:
     limb (from the folders, else the file name), the stim codes and joint
     angles it holds, its trial count, and its path (``_csv_path``)."""
     found = []
-    for dirpath, _, filenames in os.walk(deriv_dir):
+    for dirpath, dirnames, filenames in os.walk(deriv_dir):
+        # Folders in name order, so the list is the same on every system
+        # (macOS lists a folder's entries in its own order).
+        dirnames.sort()
         for fn in sorted(filenames):
             # naming.is_trials_csv, not a literal prefix. Outputs now
             # lead with the recording name and sit in a 'beh' folder,
