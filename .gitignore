@@ -1,0 +1,11 @@
+build/
+dist/
+__pycache__/
+*.pyc
+.pytest_cache/
+spike2_parser/target/
+
+*.egg-info/
+.venv/
+venv/
+*.tmp

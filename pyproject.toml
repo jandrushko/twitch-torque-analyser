@@ -1,0 +1,40 @@
+[build-system]
+requires = ["setuptools>=77", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "twitch-torque-analyser"
+dynamic = ["version"]
+description = "Twitch torque and voluntary activation analysis for dynamometer recordings (CED Spike2)"
+readme = "README.md"
+license = "GPL-3.0-or-later"
+license-files = ["LICENSE", "NOTICE"]
+authors = [{ name = "Justin Andrushko" }]
+requires-python = ">=3.10"
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Topic :: Scientific/Engineering :: Medical Science Apps.",
+]
+dependencies = [
+    "numpy>=1.24",
+    "scipy>=1.10",
+    "pandas>=2.0",
+    "matplotlib>=3.7",
+    "neo>=0.13",
+]
+
+[project.optional-dependencies]
+# Tooling only; installing the application does not need it.
+dev = ["pytest>=7", "pyflakes>=3"]
+
+[project.gui-scripts]
+twitch-torque = "twitch_torque:run_app"
+
+[tool.setuptools]
+packages = ["twitch_torque"]
+
+[tool.setuptools.package-data]
+twitch_torque = ["ITT.ico"]
+
+[tool.setuptools.dynamic]
+version = { attr = "twitch_torque.version.TOOL_VERSION" }

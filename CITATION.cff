@@ -1,0 +1,26 @@
+cff-version: 1.2.0
+message: "If you use Twitch Torque Analyser in published research, please cite it as below."
+title: "Twitch Torque Analyser"
+type: software
+version: "1.2.0"
+license: GPL-3.0-or-later
+authors:
+  - family-names: "Andrushko"
+    given-names: "Justin W."
+    orcid: "https://orcid.org/0000-0003-2258-1689"
+repository-code: "https://github.com/jandrushko/twitch-torque-analyser"
+abstract: >-
+  A graphical application for analysing evoked twitch torque and voluntary
+  activation from dynamometer recordings (CED Spike2). It measures resting and
+  superimposed twitch characteristics (peak torque, time to peak, relaxation,
+  rate of torque development, electromechanical delay) and voluntary
+  activation by the interpolated twitch technique, with an interactive
+  per-trial inspector, joint-angle grouping from a position channel,
+  BIDS-style outputs and a provenance record of each analysis.
+keywords:
+  - voluntary activation
+  - interpolated twitch technique
+  - twitch torque
+  - dynamometry
+  - neuromuscular function
+  - neurophysiology
