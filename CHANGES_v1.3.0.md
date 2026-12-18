@@ -28,6 +28,11 @@ Two real fixes came out of this:
   the unfiltered signal, so reviewing them again showed a different trace,
   and finishing again exported filtered metrics. It now reopens unfiltered.
   "Update to this version" was not affected: it always used the saved filter.
+- On macOS and Linux, updating a session saved on Windows wrote its outputs
+  into a new folder named `sub-XXX\ses-YYY` (one folder, with a backslash in
+  its name) beside the originals, instead of over them: the session stores
+  its output folder with Windows' separator. Either separator now works.
+  Found by the browser edition, which met the same paths.
 
 ## How it was checked
 

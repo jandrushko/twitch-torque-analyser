@@ -226,3 +226,15 @@ def test_group_outputs(tmp_path):
     cols, vals, back = G.load_design(path)
     assert cols == [{'name': 'Group'}] and back[0]['Group'] == 'ctl'
     assert '_csv_path' not in back[0]
+
+
+def test_output_dir_takes_either_separator(tmp_path):
+    """A session saved on Windows stores sub_label 'sub-1\\ses-2'. On macOS,
+    Linux and in the browser that once named a single folder, so an update
+    wrote its outputs beside the originals instead of over them."""
+    from twitch_torque import naming
+    want = os.path.join(str(tmp_path), 'derivatives', 'sub-1', 'ses-2', 'beh')
+    for label in ('sub-1\\ses-2', 'sub-1/ses-2', 'sub-1/ses-2/'):
+        assert naming.output_dir(str(tmp_path), label, create=False) == want
+    assert naming.output_dir(str(tmp_path), '', create=False) == \
+        os.path.join(str(tmp_path), 'derivatives', 'beh')

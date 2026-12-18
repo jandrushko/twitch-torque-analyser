@@ -51,10 +51,16 @@ def derivatives_base(derivatives_root: str) -> str:
 
 def output_dir(derivatives_root: str, sub_label: str = "",
                create: bool = True) -> str:
-    """derivatives/<sub_label>/beh, created if asked."""
+    """derivatives/<sub_label>/beh, created if asked.
+
+    *sub_label* is "sub-XXX/ses-YYY" with either separator: a session saved
+    on Windows stores "sub-XXX\\ses-YYY", which elsewhere (macOS, Linux, the
+    browser) used to name ONE folder, so an update wrote a second copy of
+    the outputs into "derivatives/sub-XXX\\ses-YYY/beh" beside the originals.
+    """
     base = derivatives_base(derivatives_root)
-    d = os.path.join(base, sub_label, OUTPUT_SUBDIR) if sub_label \
-        else os.path.join(base, OUTPUT_SUBDIR)
+    parts = [p for p in str(sub_label or "").replace("\\", "/").split("/") if p]
+    d = os.path.join(base, *parts, OUTPUT_SUBDIR)
     if create:
         os.makedirs(d, exist_ok=True)
     return d
