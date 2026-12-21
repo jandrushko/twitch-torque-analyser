@@ -1148,16 +1148,25 @@ class TwitchTorqueApp(_get_stage2_mixin(), ReferencesMixin):
             return
         if res is None:
             return
-        changed, problems = res
+        changed, problems, retired = res
         if changed:
             self._log("⚙  Study settings loaded: " + ", ".join(
                 f"{app_settings.BY_KEY[k].label} = {v}" for k, v in changed.items()))
         else:
             self._log("⚙  Study settings loaded: all defaults")
+        if retired:
+            self._log("ℹ️  Settings from an earlier version, not used: " + "; ".join(retired))
         if problems:
             self._log("⚠️  Some saved settings were not applied: " + "; ".join(problems))
             messagebox.showwarning("Some study settings not applied",
                                    "\n".join(problems), parent=self.root)
+        elif retired:
+            messagebox.showinfo(
+                "Settings from an earlier version",
+                "This study's settings file holds settings this version no "
+                "longer has. Nothing needs doing:\n\n" + "\n\n".join(retired) +
+                "\n\nTo stop this message, open Settings and click Apply & save.",
+                parent=self.root)
 
     def _dataset_save_failed(self, msg: str):
         """DatasetSession.on_error: a queue save failed. Shown once per

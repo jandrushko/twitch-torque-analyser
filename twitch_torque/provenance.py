@@ -33,7 +33,7 @@ import os
 import platform
 from datetime import datetime
 
-from .version import TOOL_VERSION
+from .version import SAME_OUTPUTS_AS, TOOL_VERSION
 
 #: Who did the analysis, as entered in Settings. Blank means the computer's
 #: login name is used.
@@ -329,7 +329,7 @@ def audit_row(csv_file: str, current_columns=None, check_recording=False,
     else:
         row["recording_changed_since_export"] = "" if rec.get("sha256") else "not recorded"
 
-    up = row["outputs_version"] == TOOL_VERSION
+    up = row["outputs_version"] in (TOOL_VERSION, *SAME_OUTPUTS_AS)
     if current_columns is not None:
         try:
             with open(csv_file, encoding="utf-8-sig", newline="") as fh:

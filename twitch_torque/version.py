@@ -12,4 +12,10 @@ pulling in numpy, pandas or matplotlib, which is the whole reason the
 splash exists.
 """
 
-TOOL_VERSION = "1.3.0"
+TOOL_VERSION = "1.3.1"
+
+# Earlier versions whose outputs this one writes identically, the version
+# stamp aside. Their outputs count as up to date in the analysis audit, so a
+# release that changes no result does not ask for every study to be updated.
+# Empty again at the next release that changes a result.
+SAME_OUTPUTS_AS = ("1.3.0",)

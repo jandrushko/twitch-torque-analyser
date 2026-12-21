@@ -81,6 +81,24 @@ def test_old_session_says_not_recorded(insp, tk_root):
         w.window.destroy()
 
 
+def test_outputs_of_a_version_with_the_same_outputs_are_up_to_date(insp, tmp_path):
+    """A release that changes no result (version.SAME_OUTPUTS_AS) must not
+    report every study made by the one before it as needing an update."""
+    from twitch_torque.exporter_va_v2 import write_outputs, EXT_COLUMN_ORDER
+    from twitch_torque.version import SAME_OUTPUTS_AS
+    _show(insp, 0)
+    insp._auto_detect_twitch(0)
+    out = write_outputs(insp, str(tmp_path), save_pngs=False)
+    side = P.sidecar_path(out["csv_file"])
+    rec = json.load(open(side, encoding="utf-8"))
+    for version, want in [(v, "yes") for v in SAME_OUTPUTS_AS] + [("1.2.1", "no")]:
+        rec["tool_version"] = version
+        json.dump(rec, open(side, "w", encoding="utf-8"))
+        rows, _ = P.audit_study(str(tmp_path), EXT_COLUMN_ORDER)
+        assert rows[0]["outputs_version"] == version
+        assert rows[0]["outputs_up_to_date"] == want, version
+
+
 def test_edited_csv_is_detected(insp, tmp_path):
     from twitch_torque.exporter_va_v2 import write_outputs, EXT_COLUMN_ORDER
     _show(insp, 0)

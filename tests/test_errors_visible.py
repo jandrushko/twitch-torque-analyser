@@ -24,11 +24,41 @@ def test_settings_round_trip_and_problems(tmp_path, defaults):
     data['settings']['not_a_setting'] = 1
     data['settings']['va_gap_max'] = 'twelve'
     json.dump(data, open(p, 'w'))
-    changed, problems = S.load(str(tmp_path))
+    changed, problems, retired = S.load(str(tmp_path))
     assert changed['plateau_min_ratio'] == 0.9
     assert any('not_a_setting' in m for m in problems)
     assert any('twelve' in m for m in problems)
+    assert retired == []
     assert S.load(str(tmp_path / 'none')) is None
+
+
+def test_a_retired_setting_is_named_with_its_replacement(tmp_path, defaults):
+    """A settings file saved before 1.2.0 holds baseline_threshold. It is
+    not a problem: the analyst is told what replaced it and that no result
+    depends on it, and nothing else is affected."""
+    S.set_value('submaximal_threshold', 80)
+    p = S.save(str(tmp_path))
+    S.set_value('submaximal_threshold', 90)
+    data = json.load(open(p))
+    data['settings']['baseline_threshold'] = 20.0
+    data['settings']['pre_twitch_slope_limit'] = 40.0
+    json.dump(data, open(p, 'w'))
+    changed, problems, retired = S.load(str(tmp_path))
+    assert problems == []
+    assert changed == {'submaximal_threshold': 80}
+    assert len(retired) == 2
+    base = next(m for m in retired if m.startswith('Superimposed baseline threshold'))
+    assert '20.0' in base and 'replaced in 1.2.0' in base
+    assert S.BY_KEY['contraction_fraction'].label in base
+    assert 'no result depends on it' in base
+    slope = next(m for m in retired if m.startswith('MVC slope note'))
+    assert S.BY_KEY['pre_twitch_va_error_limit'].label in slope
+
+
+def test_every_retired_setting_is_gone_and_names_a_current_one():
+    for key, (_label, _version, new, _what) in S.RETIRED.items():
+        assert key not in S.BY_KEY
+        assert new in S.BY_KEY
 
 
 def test_unreadable_settings_raise(tmp_path):

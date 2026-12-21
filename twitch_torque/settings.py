@@ -181,6 +181,31 @@ SETTINGS = [
 
 BY_KEY = {s.key: s for s in SETTINGS}
 
+# Settings earlier versions had and this one does not. A study's settings
+# file saved before they went still holds them; on opening it the analyst is
+# told what replaced each one and what its saved value had decided, instead
+# of being warned about an unknown entry. Apply & save in Settings rewrites
+# the file without them.
+#   key: (label it had, version that retired it, replacement key, what it did)
+RETIRED = {
+    "baseline_threshold": (
+        "Superimposed baseline threshold (Nm)", "1.2.0", "contraction_fraction",
+        "It chose only which view a stimulus opened in and where the "
+        "provisional marks went, so no result depends on it."),
+    "pre_twitch_slope_limit": (
+        "MVC slope note before twitch (Nm/s)", "1.2.0", "pre_twitch_va_error_limit",
+        "It decided only which superimposed twitches got a note in VA_Warning, "
+        "never Overall_Quality. Its replacement is in VA points, so the saved "
+        "value cannot carry over."),
+}
+
+
+def retired_note(key: str, value) -> str:
+    """What happened to a retired setting, for the analyst."""
+    label, version, new, what = RETIRED[key]
+    return (f"{label} = {value!r}: replaced in {version} by "
+            f"{BY_KEY[new].label}. {what}")
+
 
 def _mod(name):
     import importlib
@@ -269,11 +294,13 @@ def save(derivatives_root: str = "") -> str:
 def load(derivatives_root: str = ""):
     """Apply the settings saved for a study.
 
-    Returns None when there is no settings file, else (applied, problems):
-    the non-default values now in force, and the saved entries that could
-    not be applied (a value out of range, or a setting this version does
-    not have), each as text. An unreadable file raises SettingsError rather
-    than leaving the analysis on defaults without a word.
+    Returns None when there is no settings file, else (applied, problems,
+    retired): the non-default values now in force; the saved entries that
+    could not be applied (a value out of range, or a setting this version
+    does not know), each as text; and the settings an earlier version had,
+    each with what replaced it (retired_note), which need no action. An
+    unreadable file raises SettingsError rather than leaving the analysis on
+    defaults without a word.
     """
     p = config_path(derivatives_root)
     if not os.path.isfile(p):
@@ -283,8 +310,11 @@ def load(derivatives_root: str = ""):
             data = json.load(fh)
     except (OSError, ValueError) as exc:
         raise SettingsError(f"could not read {p}: {exc}") from exc
-    problems = []
+    problems, retired = [], []
     for k, v in (data.get("settings") or {}).items():
+        if k in RETIRED and k not in BY_KEY:
+            retired.append(retired_note(k, v))
+            continue
         if k not in BY_KEY:
             problems.append(f"{k}: not a setting in this version (ignored)")
             continue
@@ -293,7 +323,7 @@ def load(derivatives_root: str = ""):
         except Exception as exc:
             problems.append(f"{BY_KEY[k].label}: {v!r} not applied ({exc}); "
                             f"using {get(k)!r}")
-    return changed_from_default(), problems
+    return changed_from_default(), problems, retired
 
 
 def provenance_text() -> str:
