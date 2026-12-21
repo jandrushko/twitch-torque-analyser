@@ -145,7 +145,10 @@ class FileEntry:
         try:
             mtime     = os.path.getmtime(self.path)
             processed = datetime.fromisoformat(self.last_processed).timestamp()
-            if mtime > processed:
+            # last_processed is kept to the second, so a recording modified
+            # earlier in that second looked modified after it. Only a later
+            # second counts.
+            if int(mtime) > int(processed):
                 self.status = STATUS_STALE
                 return True
         except (OSError, ValueError):
@@ -269,7 +272,6 @@ class DatasetSession:
         Every path stored in the file is **relative to the JSON file's
         directory** so the study folder is portable between machines.
         """
-        self.last_modified = datetime.now().isoformat(timespec="seconds")
         anchor = self._deriv_dir   # all paths relative to here
 
         # excluded_paths stored as relative paths
@@ -278,13 +280,27 @@ class DatasetSession:
         data = {
             "schema_version":  self.SCHEMA,
             "created":         self.created,
-            "last_modified":   self.last_modified,
+            "last_modified":   None,
             # NOTE: derivatives_root is intentionally NOT stored — it is
             # always inferred from the JSON file's own location on load.
             "shared_settings": self.shared_settings,
             "excluded_paths":  rel_excluded,
             "files":           [f.to_dict(anchor_dir=anchor) for f in self.files],
         }
+        # Nothing changed since the file was written: leave it as it is.
+        # Rewriting it only to move last_modified on made every opening of a
+        # study a change to its queue (synced again by OneDrive; reported as
+        # written by the browser edition).
+        try:
+            with open(self.json_path, encoding="utf-8") as fh:
+                on_disk = json.load(fh)
+        except (OSError, ValueError):
+            on_disk = None
+        if isinstance(on_disk, dict) and dict(on_disk, last_modified=None) == data:
+            self.last_modified = on_disk.get("last_modified") or self.last_modified
+            return True
+        self.last_modified = datetime.now().isoformat(timespec="seconds")
+        data["last_modified"] = self.last_modified
         try:
             os.makedirs(self._deriv_dir, exist_ok=True)
             tmp = self.json_path + ".tmp"

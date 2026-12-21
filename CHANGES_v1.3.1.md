@@ -31,9 +31,25 @@ before as needing an update, even with no result changed. A release now lists
 the versions whose outputs it writes identically (`version.SAME_OUTPUTS_AS`);
 for 1.3.1 that is 1.3.0.
 
+## The queue is not rewritten when nothing changed
+
+- Opening a study saved its queue (`twitch_torque_dataset_session.json`)
+  with a new `last_modified` every time, so the file changed on each opening
+  (and OneDrive synced it again; the browser edition listed it as written).
+  An unchanged queue is now left as it is.
+- A recording analysed in the same second as it was last modified showed as
+  Stale on the next opening, because the time it was processed is kept to
+  the second and was compared with the file's exact time. Only a
+  modification in a later second counts now. (Seen only in tests, where a
+  recording is made and analysed at once; it made the browser edition's
+  tests fail now and then.)
+
 ## How it was checked
 
 - New tests: a settings file from before 1.2.0 loads with no problems, the
   non-default values applied and the retired entries named with their
   replacements; every retired setting names a current one; outputs stamped
-  1.3.0 are up to date and 1.2.1 are not. 107 passed.
+  1.3.0 are up to date and 1.2.1 are not; an unchanged queue is not
+  rewritten and a changed one is; the same-second rule. 109 passed.
+- The browser edition's tests, which had failed about one run in five,
+  passed 30 runs in a row against this version.

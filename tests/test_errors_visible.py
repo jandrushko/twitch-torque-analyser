@@ -91,6 +91,51 @@ def test_failed_queue_save_is_reported(tmp_path, monkeypatch):
     assert msgs and ds.save_error
 
 
+def test_a_recording_is_stale_only_if_modified_in_a_later_second(tmp_path):
+    """last_processed is kept to the second. A recording last modified
+    earlier in that same second is not modified since; one modified in a
+    later second is. (Rounding down had made the first stale, so reopening
+    a study rewrote its queue now and then.)"""
+    from datetime import datetime
+    from twitch_torque.dataset_session import FileEntry, STATUS_STALE
+    rec = tmp_path / "rec.smr"
+    rec.write_bytes(b"x")
+    e = FileEntry(path=str(rec))
+    e.mark_complete()
+    processed = datetime.fromisoformat(e.last_processed).timestamp()
+    os.utime(rec, (processed + 0.9, processed + 0.9))
+    assert not e.check_stale()
+    os.utime(rec, (processed + 1.2, processed + 1.2))
+    assert e.check_stale() and e.status == STATUS_STALE
+
+
+def test_saving_an_unchanged_queue_leaves_the_file_alone(tmp_path):
+    """Every save once stamped a new last_modified, so opening a study
+    rewrote its queue file whenever a second had passed since the last
+    save. Now an unchanged queue is not written at all; a change is."""
+    rec = tmp_path / "rawdata" / "rec.smr"
+    rec.parent.mkdir()
+    rec.write_bytes(b"x")
+    deriv = str(tmp_path / "derivatives")
+    ds = DatasetSession.load_or_create(deriv)
+    ds.add_file(str(rec))
+    assert ds.save()
+    data = json.load(open(ds.json_path, encoding="utf-8"))
+    data["last_modified"] = "2000-01-01T00:00:00"
+    with open(ds.json_path, "w", encoding="utf-8") as fh:
+        json.dump(data, fh, indent=2)
+    before = open(ds.json_path, "rb").read()
+    again = DatasetSession.load_or_create(deriv)
+    assert again.save()
+    assert open(ds.json_path, "rb").read() == before
+    assert again.last_modified == "2000-01-01T00:00:00"
+    again.files[0].notes = "checked"
+    assert again.save()
+    after = json.load(open(ds.json_path, encoding="utf-8"))
+    assert after["last_modified"] != "2000-01-01T00:00:00"
+    assert after["files"][0]["notes"] == "checked"
+
+
 def test_neo_units_message_is_filtered():
     from twitch_torque.spike2_smr import _drop_unit_message
     rec = logging.LogRecord('Neo', logging.WARNING, '', 0,
